@@ -201,8 +201,14 @@ class ConvertResultsTest(_ScratchLibrary):
         self.assertEqual(res["failed"], 1)
         entry = res["results"][0]
         self.assertEqual(entry["title"], "Broken")
-        self.assertIn("Invalid data", entry["error"])
-        self.assertLess(len(entry["error"]), 320)  # the reason, not 2,000 chars of ffmpeg banner
+        # ffmpeg's wording varies by version ("Invalid data found..." in 6.x,
+        # "Invalid argument" in 9.x), so check the shape, not the words:
+        # a short reason, without the banner or the generic closing lines.
+        error = entry["error"]
+        self.assertTrue(error.strip())
+        self.assertLess(len(error), 320)
+        for noise in ("ffmpeg version", "configuration:", "Conversion failed!"):
+            self.assertNotIn(noise, error)
         self.assertFalse(any(n.endswith(".part") for _r, _d, files in os.walk(self.out) for n in files))
 
     @unittest.skipUnless(HAVE_FFMPEG, "ffmpeg not installed")
@@ -257,6 +263,16 @@ class ConvertAudioHelpersTest(unittest.TestCase):
     def test_unreadable_encoder_list_blocks_nothing(self):
         with mock.patch.object(convert_audio, "_ffmpeg_encoders", return_value=None):
             self.assertTrue(convert_audio.encoder_available("mp3320"))
+
+    def test_short_error_skips_ffmpeg_9_thread_wrappers(self):
+        stderr = ("ffmpeg version 9.1\n[flac @ 0x1] Could not find codec parameters for stream 0\n"
+                  "[aost#0:0/libmp3lame @ 0x7a0304c000] Task finished with error: Invalid argument\n"
+                  "[aost#0:0/libmp3lame @ 0x7a0304c000] Terminating thread with error: Invalid argument\n"
+                  "Conversion failed!\n")
+        self.assertEqual(convert_audio._short_ffmpeg_error(stderr), "Could not find codec parameters for stream 0")
+        # Only wrapper lines left: still says something rather than nothing.
+        only = "Task finished with error: Invalid argument\nConversion failed!\n"
+        self.assertIn("Invalid argument", convert_audio._short_ffmpeg_error(only))
 
     def test_short_error_keeps_the_reason_not_the_banner(self):
         stderr = "ffmpeg version 9.1\n  built with clang\nInput #0, flac\n" \

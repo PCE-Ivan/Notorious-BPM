@@ -148,7 +148,11 @@ def source_format(path, ext):
 
 _ERROR_HINTS = ("error", "invalid", "unknown", "not found", "unsupported", "could not", "cannot", "failed", "denied")
 # Lines ffmpeg prints after almost every failure, whatever the cause.
-_ERROR_NOISE = ("conversion failed", "error marking filters", "nothing was written into output file")
+_ERROR_NOISE = (
+    "conversion failed", "error marking filters", "nothing was written into output file",
+    # ffmpeg 7+ threading wrappers around the real error
+    "task finished with error", "terminating thread with error",
+)
 _LOG_PREFIX = re.compile(r"^\[[^\]]*@ 0x[0-9a-fA-F]+\]\s*")  # "[flac @ 0x55d0...] "
 
 
@@ -157,11 +161,9 @@ def _short_ffmpeg_error(stderr):
     conversion failed is in its last couple of error-looking lines. Returns
     those, trimmed, for showing in the app (the full text goes to the log)."""
     lines = [_LOG_PREFIX.sub("", l.strip()) for l in (stderr or "").splitlines() if l.strip()]
-    picked = [
-        l for l in lines
-        if any(h in l.lower() for h in _ERROR_HINTS) and not any(n in l.lower() for n in _ERROR_NOISE)
-    ]
-    text = " / ".join((picked or lines)[-2:])
+    errorish = [l for l in lines if any(h in l.lower() for h in _ERROR_HINTS)]
+    picked = [l for l in errorish if not any(n in l.lower() for n in _ERROR_NOISE)]
+    text = " / ".join((picked or errorish or lines)[-2:])
     return (text[:300] + "…") if len(text) > 300 else (text or "ffmpeg failed with no message")
 
 

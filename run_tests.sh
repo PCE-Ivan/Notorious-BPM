@@ -21,8 +21,11 @@ for f in "${files[@]}"; do
   echo "$summary"
   if ! echo "$out" | grep -q '^OK'; then failed=1; echo "$out" | tail -20; fi
   # Anything the test wrote under the scratch HOME means it touched "real" paths.
-  if [ -n "$(find "$scratch_home" -type f 2>/dev/null | head -1)" ]; then
-    echo "  note: wrote files under ~ (should be isolated): $(find "$scratch_home" -type f | head -3 | tr '\n' ' ')"
+  # (Apple's /usr/bin/python3 keeps its .pyc cache under ~/Library/Caches/
+  # com.apple.python -- that's the interpreter, not the test, so it's ignored.)
+  stray="$(find "$scratch_home" -type f -not -path '*/Library/Caches/com.apple.python/*' 2>/dev/null | head -3 | tr '\n' ' ')"
+  if [ -n "$stray" ]; then
+    echo "  note: wrote files under ~ (should be isolated): $stray"
   fi
   rm -rf "$scratch_home"
 done

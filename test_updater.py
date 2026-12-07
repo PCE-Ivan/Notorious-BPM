@@ -31,6 +31,18 @@ import version  # noqa: E402
 
 PAYLOAD = b"not really a disk image " * 5000
 
+# On a Mac the real updates_dir() is under ~/Library/Application Support;
+# keep every download/staging step of these tests in the scratch dir.
+_SCRATCH_UPDATES = os.path.join(TMPDIR, "updates")
+
+
+def _scratch_updates_dir():
+    os.makedirs(_SCRATCH_UPDATES, exist_ok=True)
+    return _SCRATCH_UPDATES
+
+
+updater.updates_dir = _scratch_updates_dir
+
 
 class FakeResponse(io.BytesIO):
     def __init__(self, data, length=True):
