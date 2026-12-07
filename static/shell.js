@@ -281,6 +281,7 @@ async function loadAboutVersion({ force = true } = {}) {
     if (updateInProgress) return;  // keep showing the download's own progress
     note.textContent = "· checking for updates…";
     const u = await api(`/update-check${force ? "?force=1" : ""}`);
+    showUpdateAvailable(u);
     if (!u.ok) { note.textContent = "· couldn't check for updates (offline?)"; return; }
     if (!u.newer) { note.textContent = "· up to date"; return; }
     if (u.can_install) {
@@ -344,20 +345,35 @@ async function installUpdate(u) {
   } catch (e) { /* the server ends the app by itself shortly anyway */ }
 }
 
-// Once per new release, a quiet word at launch that there's an update.
-setTimeout(async () => {
-  try {
-    const u = await api("/update-check");
-    if (!u.ok || !u.newer) return;
-    let told = null;
-    try { told = localStorage.getItem("jukebox-update-told"); } catch (e) { /* fine */ }
-    if (told === u.latest) return;
-    try { localStorage.setItem("jukebox-update-told", u.latest); } catch (e) { /* fine */ }
-    showToast(u.can_install
-      ? `Notorious B.P.M. ${u.latest} is available — open About (Tools ▸ About) to install it in one click.`
-      : `Notorious B.P.M. ${u.latest} is available — see About to download it.`, { kind: "info", duration: 9000 });
-  } catch (e) { /* offline: nothing to say */ }
-}, 15000);
+// Telling the user there's an update: a toast once per new release, plus a
+// top-bar "⬆ Update" button that stays until they're up to date. Checked
+// shortly after launch and then every hour while the app is open (the
+// server asks GitHub at most every six hours; About and Tools ▸ Check for
+// Updates… always ask fresh).
+function showUpdateAvailable(u) {
+  const btn = el("update-available-btn");
+  if (!u || !u.ok || !u.newer) { btn.classList.add("hidden"); return; }
+  btn.textContent = `⬆ Update to ${u.latest}`;
+  btn.title = u.can_install
+    ? `Notorious B.P.M. ${u.latest} is out — click to install it (the app restarts itself)`
+    : `Notorious B.P.M. ${u.latest} is out — click to see how to get it`;
+  btn.classList.remove("hidden");
+  let told = null;
+  try { told = localStorage.getItem("jukebox-update-told"); } catch (e) { /* fine */ }
+  if (told === u.latest) return;
+  try { localStorage.setItem("jukebox-update-told", u.latest); } catch (e) { /* fine */ }
+  showToast(u.can_install
+    ? `Notorious B.P.M. ${u.latest} is available — click ⬆ Update in the top bar to install it.`
+    : `Notorious B.P.M. ${u.latest} is available — click ⬆ Update in the top bar to get it.`, { kind: "info", duration: 9000 });
+}
+
+async function pollForUpdate() {
+  try { showUpdateAvailable(await api("/update-check")); } catch (e) { /* offline: try again later */ }
+}
+
+el("update-available-btn").addEventListener("click", () => el("open-about").click());
+setTimeout(pollForUpdate, 15000);
+setInterval(pollForUpdate, 60 * 60 * 1000);
 
 // Right after an update relaunched the app: say how it went, once.
 setTimeout(async () => {

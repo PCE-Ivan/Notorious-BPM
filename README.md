@@ -135,6 +135,24 @@ DMG that the in-app updater installs. Needs the GitHub CLI signed in
 (`brew install gh && gh auth login`). Every release must be signed with the
 same certificate, or installed copies will refuse to update to it.
 
+`./release.sh --cloud` does the same without a Mac build: it bumps, commits,
+tags and pushes, and GitHub's own Macs build, sign and publish it
+(`.github/workflows/release.yml`, about 10–15 minutes). It needs the signing
+certificate stored once as two repository secrets:
+
+1. Keychain Access ▸ login ▸ My Certificates ▸ right-click **Notorious BPM
+   Local Signing** ▸ Export… ▸ save as `nbpm-signing.p12` on the Desktop, with
+   a password you make up.
+2. In the project folder:
+   ```
+   base64 -i ~/Desktop/nbpm-signing.p12 | gh secret set MACOS_SIGNING_P12
+   gh secret set MACOS_SIGNING_PASSWORD     # paste the password from step 1
+   rm ~/Desktop/nbpm-signing.p12
+   ```
+
+The key then lives encrypted in the repository's secrets, readable only by
+the release workflow; deleting the two secrets revokes that.
+
 Tests: `./run_tests.sh` runs every `test_*.py` in its own process with `HOME`
 pointed at a throwaway directory (never combine test files in one process —
 `app.py` fixes its library paths when first imported). Tests only ever touch

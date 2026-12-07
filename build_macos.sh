@@ -51,6 +51,10 @@ fi
 codesign --verify --deep --strict "dist-macos-new/$APP_NAME"
 codesign -d -r- "dist-macos-new/$APP_NAME" 2>&1 | grep designated
 
+# On GitHub's build machines (CI is set there) there's no installed copy to
+# replace or relaunch -- only the bundle and the DMG are wanted.
+IN_CI="${CI:-}"
+if [ -z "$IN_CI" ]; then
 echo "== Installing to /Applications =="
 pkill -9 -f "Notorious BPM" 2>/dev/null || true
 sleep 1
@@ -59,6 +63,7 @@ if [ -n "$PIDS" ]; then kill -9 $PIDS; fi
 sleep 1
 rm -rf "/Applications/$APP_NAME"
 cp -R "dist-macos-new/$APP_NAME" "/Applications/$APP_NAME"
+fi
 
 echo "== Updating repo reference copy =="
 rm -rf "dist-macos/$APP_NAME"
@@ -83,6 +88,7 @@ create-dmg \
   "dist-macos/$DMG_NAME" \
   "dist-macos/$APP_NAME"
 
+if [ -z "$IN_CI" ]; then
 echo "== Copying DMG to delivery folder =="
 if [ -d "$DELIVERY_DIR/OSX" ]; then
   cp "dist-macos/$DMG_NAME" "$DELIVERY_DIR/OSX/$DMG_NAME"
@@ -94,6 +100,8 @@ sleep 3
 # Not fatal: right after a rebuild the app may be waiting on macOS's folder-access
 # dialog (no server yet), and the build itself has already succeeded by this point.
 curl -s -o /dev/null -w "app responding: %{http_code}\n" http://127.0.0.1:5151/api/facets || echo "app not responding yet (waiting on a macOS permission dialog? click Allow)"
+
+fi
 
 echo "== Done =="
 echo "App:      /Applications/$APP_NAME"

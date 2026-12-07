@@ -1,0 +1,108 @@
+# Builds, signs and publishes a release on GitHub's own Macs whenever a
+# version tag (v1.2.3) is pushed -- e.g. by `./release.sh --cloud` -- so a
+# release never needs the developer's Mac. The installed app then offers it
+# under "⬆ Update".
+#
+# One-time setup (README, "Releasing"): the "Notorious BPM Local Signing"
+# certificate, exported from Keychain Access as a .p12, stored in two repo
+# secrets -- MACOS_SIGNING_P12 (the file, base64) and MACOS_SIGNING_PASSWORD.
+# Every release must be signed with that same certificate: installed copies
+# only accept an update signed exactly like themselves.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # to create the release and upload the DMG
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-14   # Apple Silicon, like the app's target Macs
+    timeout-minutes: 45
+    env:
+      CERT_NAME: Notorious BPM Local Signing
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags and history, for the "changes since" notes
+
+      - name: Version matches the tag
+        run: |
+          V="$(/usr/bin/python3 -c 'import version; print(version.VERSION)')"
+          if [ "v$V" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::version.py says $V but the tag is $GITHUB_REF_NAME"; exit 1
+          fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+
+      - name: Load the signing certificate
+        env:
+          P12_B64: ${{ secrets.MACOS_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$P12_B64" ]; then
+            echo "::error::The MACOS_SIGNING_P12 secret isn't set -- see README, Releasing"; exit 1
+          fi
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          KC_PASS="$(uuidgen)"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          printf '%s' "$P12_B64" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          # Self-signed, so trust it for code signing on this machine (as
+          # setup_signing.sh does on the developer's Mac).
+          security find-certificate -c "$CERT_NAME" -p "$KC" > "$RUNNER_TEMP/signing.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/signing.pem" \
+            || echo "::warning::couldn't mark the certificate trusted; signing may still work"
+          security find-identity -p codesigning "$KC"
+
+      - name: Install build tools
+        run: |
+          brew install create-dmg
+          /usr/bin/python3 -m pip install --user --upgrade pip
+          /usr/bin/python3 -m pip install --user -r requirements.txt
+          # run_tests.sh calls plain `python3`; make that Apple's 3.9 (the
+          # one the build uses and the packages went into), not Homebrew's.
+          mkdir -p "$RUNNER_TEMP/py" && ln -sf /usr/bin/python3 "$RUNNER_TEMP/py/python3"
+          echo "$RUNNER_TEMP/py" >> "$GITHUB_PATH"
+
+      - name: Tests
+        run: ./run_tests.sh
+
+      - name: Build and sign
+        run: SIGN_IDENTITY="$CERT_NAME" ./build_macos.sh
+
+      - name: Check the build
+        run: |
+          APP="dist-macos/Notorious BPM.app"
+          BUILT="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+          if [ "$BUILT" != "$VERSION" ]; then echo "::error::the built app says $BUILT, expected $VERSION"; exit 1; fi
+          INFO="$(codesign -dvv "$APP" 2>&1 || true)"
+          if ! grep -q "Authority=$CERT_NAME" <<<"$INFO"; then
+            echo "$INFO"; echo "::error::the app isn't signed with $CERT_NAME"; exit 1
+          fi
+          codesign --verify --deep --strict "$APP"
+          cp "dist-macos/Notorious BPM.dmg" "dist-macos/Notorious-BPM-$VERSION.dmg"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SUMMARY="$(git for-each-ref "refs/tags/$GITHUB_REF_NAME" --format='%(contents:body)')"
+          SHA="$(shasum -a 256 "dist-macos/Notorious-BPM-$VERSION.dmg" | cut -d' ' -f1)"
+          tools/release_notes.sh "$VERSION" "$GITHUB_REF_NAME" "$SHA" "$SUMMARY" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" "dist-macos/Notorious-BPM-$VERSION.dmg" \
+            --title "Notorious B.P.M. $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
