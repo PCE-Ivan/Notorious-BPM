@@ -3,4 +3,13 @@ mutagen
 langdetect
 Pillow
 pyinstaller
-pywebview
+pywebview>=5.0
+# The Mac build runs on Apple's /usr/bin/python3, which is 3.9. PyObjC 12
+# dropped 3.9 (its 12.0 release was yanked for claiming otherwise), so pip
+# would try to compile it from source and fail; 11.x has ready-made 3.9 wheels.
+pyobjc-core<12; sys_platform == "darwin" and python_version < "3.10"
+pyobjc-framework-Cocoa<12; sys_platform == "darwin" and python_version < "3.10"
+pyobjc-framework-Quartz<12; sys_platform == "darwin" and python_version < "3.10"
+pyobjc-framework-WebKit<12; sys_platform == "darwin" and python_version < "3.10"
+pyobjc-framework-Security<12; sys_platform == "darwin" and python_version < "3.10"
+pyobjc-framework-UniformTypeIdentifiers<12; sys_platform == "darwin" and python_version < "3.10"
