@@ -100,7 +100,9 @@ echo "Releasing $CURRENT -> $NEW"
 # running this again doesn't skip a number.
 COMMITTED=0
 restore_version() {
-  if [ "$COMMITTED" = "0" ]; then git checkout -- version.py 2>/dev/null || true; fi
+  # From HEAD, not the index: a failure after `git add` would otherwise
+  # restore the already-staged bump and leave it behind as "uncommitted".
+  if [ "$COMMITTED" = "0" ]; then git checkout HEAD -- version.py 2>/dev/null || true; fi
 }
 trap restore_version EXIT
 
