@@ -211,6 +211,7 @@ async function runDeepScan() {
       }
       const stats = artStatus.result || {};
       btn.textContent = `Found ${stats.fixed || 0}/${stats.checked || 0}`;
+      if (stats.fixed) artCacheVersion = Date.now();  // see artUrl() in app.js
       await loadFacets();
       await loadTracks(true);
     } : null;

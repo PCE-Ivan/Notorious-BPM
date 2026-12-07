@@ -1399,32 +1399,81 @@ _fill_art_job = jobs.Job(
 _fill_art_state = _fill_art_job.state
 
 
+def _art_present(track_id, fpath):
+    """Whether a track really has cover art right now -- a cached image
+    (embedded art already extracted, or a cover fetched earlier) or art
+    embedded in the file itself. None when that can't be told: nothing is
+    cached and the file isn't there to look inside (unplugged drive)."""
+    for name in (f"{track_id}.thumb.jpg", f"{track_id}.jpg", f"{track_id}.png"):
+        if os.path.isfile(os.path.join(ART_CACHE_DIR, name)):
+            return True
+    if not os.path.isfile(fpath):
+        # The file can't be looked inside, but an earlier look may have
+        # recorded that it has no art.
+        return False if os.path.isfile(os.path.join(ART_CACHE_DIR, f"{track_id}.none")) else None
+    data, _mime = get_art(track_id, fpath, thumb=True)
+    return bool(data)
+
+
 def _run_fill_art_bg(track_ids):
+    """Looks up covers for the given tracks (or the whole library) that
+    have none. Goes by the art actually there, not the has_art flag: the
+    flag is NULL for any track the thumbnail pass hasn't recorded yet (and
+    can be stale), and filtering on has_art=0 alone made "Select all ->
+    Fetch cover art" skip exactly those tracks -- while the one-track fetch,
+    which ignores the flag, found their art fine. Tracks that do have art
+    are left alone (their flag corrected if it was wrong); the web lookup
+    only runs for ones that don't."""
     progress_cb = _fill_art_job.progress
 
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
+        cols = "id, path, artist, title, has_art"
         if track_ids:
-            placeholders = ",".join("?" * len(track_ids))
-            rows = conn.execute(
-                f"SELECT id, artist, title FROM tracks WHERE has_art=0 AND id IN ({placeholders})", track_ids,
-            ).fetchall()
+            rows = _rows_for_ids(conn, cols, track_ids)
         else:
-            rows = conn.execute("SELECT id, artist, title FROM tracks WHERE has_art=0").fetchall()
+            rows = conn.execute(f"SELECT {cols} FROM tracks WHERE has_art IS NULL OR has_art=0").fetchall()
         total = len(rows)
-        fixed = 0
+        missing = fixed = had_art = unreadable = 0
+        unsaved = 0  # flag corrections not yet committed
         for i, row in enumerate(rows):
-            try:
-                ok, _err = _fetch_and_cache_art(conn, row["id"], row["artist"], row["title"])
-                if ok:
-                    fixed += 1
-            except Exception:
-                pass
+            present = _art_present(row["id"], os.path.join(MUSIC_DIR, row["path"]))
+            if present is None:
+                unreadable += 1
+            elif present:
+                had_art += 1
+                if row["has_art"] != 1:
+                    conn.execute("UPDATE tracks SET has_art=1 WHERE id=?", (row["id"],))
+                    unsaved += 1
+                    if unsaved >= 200:
+                        conn.commit()
+                        unsaved = 0
+            else:
+                missing += 1
+                if row["has_art"] != 0:
+                    conn.execute("UPDATE tracks SET has_art=0 WHERE id=?", (row["id"],))
+                # Never hold an open write transaction across the web lookup
+                # below (seconds per track): it would lock out every other
+                # write -- ratings, play counts -- for the whole job.
+                conn.commit()
+                unsaved = 0
+                try:
+                    ok, _err = _fetch_and_cache_art(conn, row["id"], row["artist"], row["title"])
+                    if ok:
+                        fixed += 1
+                except Exception:
+                    log.warning("Cover art lookup failed for track %s", row["id"], exc_info=True)
+                time.sleep(0.15)  # be polite to the free APIs in art_lookup.py
             progress_cb(i + 1, total, fixed)
-            time.sleep(0.15)  # be polite to the free APIs in art_lookup.py
-        _fill_art_state["result"] = {"checked": total, "fixed": fixed}
+        # "checked" keeps meaning "tracks that needed art" -- what the Tag
+        # Checker's "Found X/Y" button has always shown.
+        _fill_art_state["result"] = {
+            "checked": missing, "fixed": fixed, "selected": total,
+            "already_had_art": had_art, "unreadable": unreadable,
+        }
     finally:
+        conn.commit()  # flag corrections, even if cancelled part-way
         conn.close()
 
 
@@ -2478,6 +2527,10 @@ def convert_status():
         "available": convert_audio.ffmpeg_available(),
         "output_root": convert_audio.OUTPUT_ROOT,
         "formats": convert_audio.FORMATS,
+        # Per format: why it can't run on this machine (no ffmpeg, or an
+        # ffmpeg without that encoder), else null -- the Convert window
+        # shows this before anything starts.
+        "blockers": {fmt: convert_audio.blocker(fmt) for fmt in convert_audio.FORMATS},
     })
 
 
@@ -2504,6 +2557,19 @@ def set_convert_output_dir():
     return jsonify({"ok": True, "path": picked})
 
 
+@app.route("/api/convert/reveal-output", methods=["POST"])
+def reveal_convert_output():
+    """Opens the converted-files folder in Finder after a conversion, so the
+    new files are one click away instead of somewhere under ~/Music. macOS
+    only, like the other reveal routes; reads and writes nothing."""
+    path = _convert_output_dir()
+    if not os.path.isdir(path):
+        return jsonify({"ok": False, "error": "That folder doesn't exist yet"})
+    if sys.platform == "darwin":
+        subprocess.run(["open", path])
+    return jsonify({"ok": True, "path": path})
+
+
 def _convert_track_row(db, track_id, fmt):
     import importlib
     import convert_audio
@@ -2511,16 +2577,11 @@ def _convert_track_row(db, track_id, fmt):
     row = db.execute("SELECT path, artist, title, ext FROM tracks WHERE id=?", (track_id,)).fetchone()
     if not row:
         return {"track_id": track_id, "ok": False, "error": "track not found"}
-    src_ext = row["ext"].lstrip(".").lower()
-    src_fmt = {"flac": "flac", "m4a": "alac", "mp3": "mp3320"}.get(src_ext)
-    if src_fmt == fmt:
-        return {"track_id": track_id, "ok": False, "error": f"already {convert_audio.FORMATS[fmt]['label']}"}
     fpath = os.path.join(MUSIC_DIR, row["path"])
-    try:
-        out_path, already_existed = convert_audio.convert(fpath, row["artist"], row["title"], fmt, _convert_output_dir())
-        return {"track_id": track_id, "ok": True, "output_path": out_path, "already_existed": already_existed}
-    except Exception as e:
-        return {"track_id": track_id, "ok": False, "error": str(e)}
+    skipped = _convert_skip_result(convert_audio, track_id, row, fpath, fmt)
+    if skipped:
+        return skipped
+    return _convert_one_file(track_id, fpath, row["artist"], row["title"], fmt, _convert_output_dir())
 
 
 @app.route("/api/convert/<int:track_id>", methods=["POST"])
@@ -2548,11 +2609,41 @@ def _convert_one_file(track_id, fpath, artist, title, fmt, output_root):
     connection is ever touched off the main thread (sqlite3 connections
     aren't safe to share across concurrent threads)."""
     import convert_audio
+    base = {"track_id": track_id, "artist": artist, "title": title}
     try:
         out_path, already_existed = convert_audio.convert(fpath, artist, title, fmt, output_root)
-        return {"track_id": track_id, "ok": True, "output_path": out_path, "already_existed": already_existed}
+        return {**base, "ok": True, "output_path": out_path, "already_existed": already_existed}
     except Exception as e:
-        return {"track_id": track_id, "ok": False, "error": str(e)}
+        log.warning("Convert to %s failed for %s: %s", fmt, fpath, e)
+        return {**base, "ok": False, "error": str(e) or e.__class__.__name__}
+
+
+def _convert_skip_result(convert_audio, track_id, row, fpath, fmt):
+    """A result entry for a track that's already in the target format (so
+    there's nothing to convert), else None. Reported as skipped rather than
+    failed: it used to count towards "failed" and, since the result only
+    ever showed "X/Y converted", converting a selection of MP3s to MP3
+    looked exactly like the converter being broken."""
+    if convert_audio.source_format(fpath, row["ext"]) != fmt:
+        return None
+    label = convert_audio.FORMATS[fmt]["label"].split()[0]  # "MP3 320" -> "MP3"
+    return {
+        "track_id": track_id, "artist": row["artist"], "title": row["title"],
+        "ok": False, "skipped": True, "error": f"already {label}",
+    }
+
+
+def _rows_for_ids(conn, columns, track_ids, chunk=900):
+    """SELECT `columns` for every id in track_ids, in chunks -- "Select all"
+    on a big library can pass tens of thousands of ids, past what one
+    `IN (?,?,...)` is allowed by older SQLite builds (999 variables)."""
+    rows = []
+    ids = list(track_ids)
+    for start in range(0, len(ids), chunk):
+        part = ids[start:start + chunk]
+        placeholders = ",".join("?" * len(part))
+        rows.extend(conn.execute(f"SELECT {columns} FROM tracks WHERE id IN ({placeholders})", part).fetchall())
+    return rows
 
 
 def _run_convert_bg(track_ids, fmt):
@@ -2567,13 +2658,7 @@ def _run_convert_bg(track_ids, fmt):
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
-        placeholders = ",".join("?" * len(track_ids))
-        rows_by_id = {
-            r["id"]: r for r in conn.execute(
-                f"SELECT id, path, artist, title, ext FROM tracks WHERE id IN ({placeholders})",
-                track_ids,
-            ).fetchall()
-        }
+        rows_by_id = {r["id"]: r for r in _rows_for_ids(conn, "id, path, artist, title, ext", track_ids)}
     finally:
         conn.close()
 
@@ -2586,15 +2671,11 @@ def _run_convert_bg(track_ids, fmt):
         if not row:
             results[i] = {"track_id": track_id, "ok": False, "error": "track not found"}
             continue
-        src_ext = row["ext"].lstrip(".").lower()
-        src_fmt = {"flac": "flac", "m4a": "alac", "mp3": "mp3320"}.get(src_ext)
-        if src_fmt == fmt:
-            results[i] = {
-                "track_id": track_id, "ok": False,
-                "error": f"already {convert_audio.FORMATS[fmt]['label']}",
-            }
-            continue
         fpath = os.path.join(MUSIC_DIR, row["path"])
+        skipped = _convert_skip_result(convert_audio, track_id, row, fpath, fmt)
+        if skipped:
+            results[i] = skipped
+            continue
         to_submit[i] = (track_id, fpath, row["artist"], row["title"])
 
     done = total - len(to_submit)
@@ -2619,8 +2700,10 @@ def _run_convert_bg(track_ids, fmt):
     pool.shutdown()
 
     ok = sum(1 for r in results if r["ok"])
+    skipped = sum(1 for r in results if r.get("skipped"))
     _convert_state["results"] = {
-        "total": total, "converted": ok, "failed": total - ok, "results": results,
+        "total": total, "converted": ok, "skipped": skipped, "failed": total - ok - skipped,
+        "output_root": output_root, "results": results,
     }
 
 
@@ -2648,6 +2731,9 @@ def convert_tracks():
     blocked = _music_blocker_response()
     if blocked:
         return blocked
+    problem = convert_audio.blocker(fmt)
+    if problem:
+        return jsonify({"started": False, "error": problem})
     total = _start_convert(track_ids, fmt)
     if total is None:
         return jsonify({"started": False, "error": "Already running"})
@@ -2669,6 +2755,9 @@ def convert_playlist(playlist_id):
     ).fetchall()]
     if not track_ids:
         abort(400)
+    problem = convert_audio.blocker(fmt)
+    if problem:
+        return jsonify({"started": False, "error": problem})
     total = _start_convert(track_ids, fmt)
     if total is None:
         return jsonify({"started": False, "error": "Already running"})
@@ -3797,7 +3886,13 @@ _ART_WARM_WORKERS = 4
 
 
 def _art_warm_todo(conn):
-    """Tracks with neither a ready thumbnail nor a recorded "no art" marker."""
+    """Tracks with neither a ready thumbnail nor a recorded "no art" marker,
+    plus any whose has_art flag was never recorded. Scrolling the list
+    builds thumbnails and "no art" markers on its own (via get_art) without
+    touching has_art, so a track first seen there used to drop out of this
+    pass with its flag still NULL -- for good, which hid it from anything
+    that trusts the flag. Re-checking those is cheap: get_art answers from
+    the files already cached."""
     done = set()
     try:
         for name in os.listdir(ART_CACHE_DIR):
@@ -3806,7 +3901,10 @@ def _art_warm_todo(conn):
                 done.add(int(m.group(1)))
     except OSError:
         pass
-    return [r for r in conn.execute("SELECT id, path, has_art FROM tracks").fetchall() if r["id"] not in done]
+    return [
+        r for r in conn.execute("SELECT id, path, has_art FROM tracks").fetchall()
+        if r["id"] not in done or r["has_art"] is None
+    ]
 
 
 def _run_art_warm_bg():
@@ -3820,7 +3918,7 @@ def _run_art_warm_bg():
         def work(row):
             fpath = os.path.join(MUSIC_DIR, row["path"])
             if not os.path.isfile(fpath):
-                return row["id"], None
+                return row["id"], _art_present(row["id"], fpath)  # cache only: True/False if known, else None
             data, _mime = get_art(row["id"], fpath, thumb=True)
             return row["id"], bool(data)
 

@@ -94,8 +94,8 @@ Needs a Mac with **Apple Silicon** (M1 or later) running **macOS 14 or newer**.
 
 These self-detect at runtime — the app works without them:
 
-- **`ffmpeg`** — loudness measurement for volume leveling, and VU meters for
-  internet radio.
+- **`ffmpeg`** — **Convert** (FLAC / ALAC / MP3 320), loudness measurement for
+  volume leveling, and VU meters for internet radio.
 - **`chromaprint`** (provides `fpcalc`) — finding duplicates by sound and
   "Identify this song". Song ID also needs a free
   [AcoustID](https://acoustid.org/new-application) key: **View ▸ Song ID key**

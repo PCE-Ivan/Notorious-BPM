@@ -330,8 +330,16 @@ async function rateTrack(t, rating, starsBox) {
   return rating;
 }
 
+// Bumped after a bulk cover-art fetch: rows that had no art were last asked
+// for at this same URL (and got a 404 the web view may still hold), so the
+// re-rendered list needs a URL it hasn't seen to actually show the new covers.
+let artCacheVersion = 0;
+
 function artUrl(trackId, thumb) {
-  return `${API}/art/${trackId}${thumb ? "?thumb=1" : ""}`;
+  const params = [];
+  if (thumb) params.push("thumb=1");
+  if (artCacheVersion) params.push(`v=${artCacheVersion}`);
+  return `${API}/art/${trackId}${params.length ? `?${params.join("&")}` : ""}`;
 }
 
 // One track row. `contextList` is what clicking it plays through (next/
@@ -774,7 +782,7 @@ el("selection-convert").addEventListener("click", () => {
   openFormatPickerModal("Convert selected tracks", (fmt) => ({
     endpoint: "/convert-tracks",
     body: { track_ids: [...state.selected], format: fmt },
-    resultTextFn: (r) => { clearSelection(); return `${r.converted}/${r.total} converted`; },
+    resultTextFn: (r) => { clearSelection(); return convertSummary(r); },
   }));
 });
 
@@ -2474,7 +2482,26 @@ originalBackHandler.addEventListener("click", () => {
 // destination folder and let it be changed before anything actually
 // starts.
 async function openFormatPickerModal(title, buildRequest) {
-  const dest = await api("/convert/output-dir");
+  const [dest, status] = await Promise.all([
+    api("/convert/output-dir"),
+    api("/convert/status").catch(() => null),
+  ]);
+  // Why a format can't run on this machine at all (no ffmpeg, or one
+  // without the MP3 encoder) -- said up front, instead of starting a job
+  // that fails every track the same way.
+  const blockers = (status && status.blockers) || {};
+  const noFfmpeg = status && status.available === false;
+  const formatItem = (fmt, label, note) => {
+    const reason = blockers[fmt];
+    return `<div class="modal-list-item${reason ? " convert-format-blocked" : ""}" data-format="${fmt}"
+      ${reason ? `title="${escapeHtml(reason)}" style="opacity:.45"` : ""}><span>${label}</span><span class="count">${note}</span></div>`;
+  };
+  const blockerNotice = noFfmpeg
+    ? `<p class="convert-blocker" style="font-size:13px;margin:12px 0 0;padding:10px 12px;border:1px solid var(--border);border-radius:6px">
+         ${escapeHtml(blockers.mp3320 || "Convert needs ffmpeg, which isn't installed.")}</p>`
+    : (blockers.mp3320
+      ? `<p class="convert-blocker" style="color:var(--text-dim);font-size:12px;margin:12px 0 0">MP3 320: ${escapeHtml(blockers.mp3320)}</p>`
+      : "");
   const body = `
     <p style="color:var(--text-dim);font-size:12px;margin:0 0 12px">
       Writes a new file -- your original is never touched or deleted. Converting into MP3 320 is lossy;
@@ -2485,10 +2512,11 @@ async function openFormatPickerModal(title, buildRequest) {
       <span id="convert-dest-path" class="convert-dest-path" title="${escapeHtml(dest.path)}">${escapeHtml(dest.path)}</span>
       <button id="convert-dest-change" class="btn-small">Change…</button>
     </div>
+    ${blockerNotice}
     <div id="format-picker" style="display:flex;flex-direction:column;gap:6px;margin-top:12px">
-      <div class="modal-list-item" data-format="flac"><span>FLAC</span><span class="count">lossless</span></div>
-      <div class="modal-list-item" data-format="alac"><span>ALAC</span><span class="count">lossless, .m4a</span></div>
-      <div class="modal-list-item" data-format="mp3320"><span>MP3 320</span><span class="count">lossy, smaller</span></div>
+      ${formatItem("flac", "FLAC", "lossless")}
+      ${formatItem("alac", "ALAC", "lossless, .m4a")}
+      ${formatItem("mp3320", "MP3 320", "lossy, smaller")}
     </div>
   `;
   openModal(title, body, () => {});
@@ -2501,6 +2529,11 @@ async function openFormatPickerModal(title, buildRequest) {
   });
   document.querySelectorAll("#format-picker .modal-list-item").forEach((item) => {
     item.addEventListener("click", () => {
+      const reason = blockers[item.dataset.format];
+      if (reason) {
+        showToast(reason, { kind: "error" });
+        return;
+      }
       const { endpoint, body: reqBody, resultTextFn } = buildRequest(item.dataset.format);
       runConvertInModal(endpoint, reqBody, resultTextFn);
     });
@@ -2543,10 +2576,71 @@ async function runConvertInModal(endpoint, body, resultTextFn) {
       el("convert-status").textContent = `Conversion failed: ${status.error}`;
       return;
     }
+    if (!status.results) {  // cancelled from the Activity tray before it finished
+      el("convert-status").textContent = status.cancelled ? "Conversion cancelled." : "Conversion finished.";
+      return;
+    }
     el("convert-status").textContent = resultTextFn(status.results);
+    renderConvertDetails(status.results);
   } catch (e) {
     el("convert-progress").classList.add("hidden");
     el("convert-status").textContent = "Conversion failed.";
+  }
+}
+
+// "X/Y converted" alone hid every reason a file didn't convert -- a batch of
+// MP3s sent to MP3, or an ffmpeg that can't write MP3 at all, both just read
+// "0/12 converted". The summary now separates skipped from failed, and the
+// failures are listed with ffmpeg's own reason underneath.
+function convertSummary(r) {
+  const parts = [`Converted ${r.converted} of ${r.total}`];
+  if (r.skipped) parts.push(`${r.skipped} skipped (already in that format)`);
+  if (r.failed) parts.push(`${r.failed} failed`);
+  return parts.join(" · ");
+}
+
+function renderConvertDetails(r) {
+  const body = el("modal-body");
+  const failures = (r.results || []).filter((x) => !x.ok && !x.skipped);
+  let html = "";
+  if (!r.converted && !r.failed && r.skipped) {
+    html += `<p style="color:var(--text-dim);font-size:12px;margin:10px 0 0">
+      Nothing to convert: every selected track is already in that format.</p>`;
+  }
+  if (failures.length) {
+    // Grouped by reason: one cause behind many failures (no ffmpeg, a
+    // full or unplugged destination drive) reads as one line with a
+    // count, not the same sentence repeated per track.
+    const groups = new Map();
+    failures.forEach((f) => {
+      const reason = f.error || "Unknown error";
+      if (!groups.has(reason)) groups.set(reason, []);
+      groups.get(reason).push([f.artist, f.title].filter(Boolean).join(" — ") || `Track ${f.track_id}`);
+    });
+    const shownGroups = [...groups.entries()].slice(0, 8);
+    html += `<div style="margin-top:12px;font-size:12px;max-height:240px;overflow-y:auto">`;
+    shownGroups.forEach(([reason, names]) => {
+      const listed = names.slice(0, 5).map(escapeHtml).join("<br>");
+      const more = names.length > 5 ? `<br>…and ${names.length - 5} more` : "";
+      html += `<div style="padding:6px 0;border-top:1px solid var(--border)">
+        <div>${escapeHtml(reason)}${names.length > 1 ? ` <span style="color:var(--text-dim)">(${names.length} tracks)</span>` : ""}</div>
+        <div style="color:var(--text-dim);margin-top:2px">${listed}${more}</div></div>`;
+    });
+    if (groups.size > shownGroups.length) {
+      html += `<div style="padding:6px 0;color:var(--text-dim)">…and other errors. Full details are in the app log.</div>`;
+    }
+    html += `</div>`;
+  }
+  if (r.converted) {
+    html += `<div style="margin-top:12px"><button id="convert-reveal" class="btn-small">Show in Finder</button></div>`;
+  }
+  body.insertAdjacentHTML("beforeend", html);
+  const reveal = document.getElementById("convert-reveal");
+  if (reveal) {
+    reveal.addEventListener("click", async () => {
+      const res = await api("/convert/reveal-output", { method: "POST" });
+      if (!res.ok) showToast(res.error || "Couldn't open the folder.", { kind: "error" });
+    });
   }
 }
 
@@ -2555,7 +2649,7 @@ el("convert-playlist").addEventListener("click", () => {
   openFormatPickerModal("Convert every track in this playlist", (fmt) => ({
     endpoint: `/playlists/${state.activePlaylistId}/convert`,
     body: { format: fmt },
-    resultTextFn: (r) => `${r.converted}/${r.total} converted`,
+    resultTextFn: (r) => convertSummary(r),
   }));
 });
 
@@ -2565,7 +2659,7 @@ el("convert-menu").addEventListener("click", async () => {
     openFormatPickerModal("Convert selected tracks", (fmt) => ({
       endpoint: "/convert-tracks",
       body: { track_ids: [...state.selected], format: fmt },
-      resultTextFn: (r) => { clearSelection(); return `${r.converted}/${r.total} converted`; },
+      resultTextFn: (r) => { clearSelection(); return convertSummary(r); },
     }));
     return;
   }
@@ -2593,7 +2687,7 @@ el("convert-menu").addEventListener("click", async () => {
       openFormatPickerModal("Convert every track in this playlist", (fmt) => ({
         endpoint: `/playlists/${playlistId}/convert`,
         body: { format: fmt },
-        resultTextFn: (r) => `${r.converted}/${r.total} converted`,
+        resultTextFn: (r) => convertSummary(r),
       }));
     });
   });
@@ -3418,7 +3512,17 @@ async function fetchArtForSelection(trackIds) {
     return;
   }
   const stats = status.result || {};
-  showToast(`Found cover art for ${stats.fixed || 0}/${stats.checked || 0} track(s).`, { kind: "success" });
+  const missing = stats.checked || 0;
+  let message;
+  if (!missing) {
+    message = `All ${stats.selected || trackIds.length} selected track(s) already have cover art.`;
+  } else {
+    message = `Found cover art for ${stats.fixed || 0} of ${missing} track(s) that had none.`;
+    if (stats.already_had_art) message += ` ${stats.already_had_art} already had art.`;
+  }
+  if (stats.unreadable) message += ` ${stats.unreadable} skipped (file not found).`;
+  showToast(message, { kind: missing && !stats.fixed ? "error" : "success" });
+  if (stats.fixed) artCacheVersion = Date.now();
   await loadFacets();
   await loadTracks(true);
 }

@@ -80,6 +80,7 @@ and test it:
 |---|---|---|
 | `app.py` reveal track / reveal log (`open -R`) | Show in Finder | `explorer /select,<path>` |
 | `app.py` iPod staging reveal (`open`) | open a folder | `os.startfile(path)` |
+| `app.py` convert output reveal (`open`) | open a folder | `os.startfile(path)` |
 | `app.py` folder / file pickers (`osascript`) | native dialogs | the tkinter fallback already there, or pywebview's `create_file_dialog` |
 | `app.py` library New / Open dialogs | native dialogs | same |
 | `system_status.py` | macOS privacy prompts, "Open Privacy Settings" | not needed; make sure the banner never shows on Windows |
