@@ -106,7 +106,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          SUMMARY="$(git for-each-ref "refs/tags/$GITHUB_REF_NAME" --format='%(contents:body)')"
+          # The checkout can leave the tag as a plain pointer to the commit,
+          # and then "the tag's message" would read the commit's message
+          # instead -- fetch the annotated tag itself, and only use its text
+          # if it really is one.
+          git fetch --force --no-tags origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME" || true
+          SUMMARY=""
+          if [ "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" = "tag" ]; then
+            SUMMARY="$(git for-each-ref "refs/tags/$GITHUB_REF_NAME" --format='%(contents:body)')"
+          fi
           SHA="$(shasum -a 256 "dist-macos/Notorious-BPM-$VERSION.dmg" | cut -d' ' -f1)"
           tools/release_notes.sh "$VERSION" "$GITHUB_REF_NAME" "$SHA" "$SUMMARY" > "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" "dist-macos/Notorious-BPM-$VERSION.dmg" \
