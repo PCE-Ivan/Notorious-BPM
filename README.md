@@ -30,6 +30,18 @@ Needs a Mac with **Apple Silicon** (M1 or later) running **macOS 14 or newer**.
    access it (Desktop, Documents, an external drive…). Click **Allow**. If you
    miss the dialog, the app says so and offers a shortcut to Privacy settings.
 
+### Updating
+
+From 1.3.2 on, the app updates itself: **Tools ▸ Check for Updates…** (or
+About) shows **Install update** when a new release is out. It downloads the
+release, checks the download against GitHub's checksum and that it is signed
+with the same certificate as the copy you're running, then closes, swaps
+itself and reopens — library and settings untouched. The first time, macOS
+may ask to let Notorious B.P.M. update apps (System Settings ▸ Privacy &
+Security ▸ **App Management**); if the swap is refused, the old version
+reopens and the installer opens in Finder instead. Coming from 1.3.1 or
+earlier, install 1.3.2 from the DMG once.
+
 ## Features
 
 **Library**
@@ -114,6 +126,14 @@ python3 desktop_macos.py          # run it from source
 `./build_macos.sh` signs ad-hoc with a pinned requirement; run
 `./setup_signing.sh` once for a stable local signing certificate, so macOS
 keeps your folder-access grants across rebuilds.
+
+**Releasing:** `./release.sh` does the whole thing — bumps the version in
+`version.py` (patch by default; `./release.sh minor`, `major` or an exact
+`1.5.0` also work), runs the tests, builds and signs with the local
+certificate, commits, tags, pushes, and publishes the GitHub release with the
+DMG that the in-app updater installs. Needs the GitHub CLI signed in
+(`brew install gh && gh auth login`). Every release must be signed with the
+same certificate, or installed copies will refuse to update to it.
 
 Tests: `./run_tests.sh` runs every `test_*.py` in its own process with `HOME`
 pointed at a throwaway directory (never combine test files in one process —

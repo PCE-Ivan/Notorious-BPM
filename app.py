@@ -36,6 +36,7 @@ import loudness
 import logging
 import logging_setup
 import system_status
+import updater
 import tagio
 from werkzeug.exceptions import HTTPException
 from fs_safety import safe_move
@@ -422,15 +423,11 @@ def _handle_unexpected_error(e):
 
 _STARTED_AT = time.time()
 
-_update_check = {"at": 0.0, "result": None}
+_update_check = {"at": 0.0, "result": None, "release": None}
 
 
 def _fetch_latest_release():
-    req = urllib.request.Request(app_version.RELEASES_API, headers={
-        "Accept": "application/vnd.github+json", "User-Agent": "Notorious-BPM"})
-    with urllib.request.urlopen(req, timeout=6) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return {"tag": data.get("tag_name") or "", "url": data.get("html_url") or app_version.RELEASES_PAGE}
+    return updater.fetch_latest_release()
 
 
 @app.route("/api/about")
@@ -444,16 +441,101 @@ def update_check():
     nothing about the user or the library; the answer is kept for six hours.
     Being offline is not an error -- there is just nothing to report."""
     now = time.time()
-    if _update_check["result"] is None or now - _update_check["at"] > 6 * 3600:
+    force = request.args.get("force") == "1"  # About / "Check for Updates…" ask fresh
+    if force or _update_check["result"] is None or now - _update_check["at"] > 6 * 3600:
         try:
             latest = _fetch_latest_release()
-            _update_check.update(at=now, result={
-                "ok": True, "current": app_version.VERSION, "latest": latest["tag"].lstrip("vV"),
-                "newer": app_version.is_newer(latest["tag"]), "url": latest["url"]})
         except Exception as e:
             return jsonify({"ok": False, "current": app_version.VERSION, "newer": False,
                             "error": e.__class__.__name__})
+        blocker = updater.install_blocker()
+        if not blocker and not latest.get("asset"):
+            blocker = "This release has no Mac installer attached yet."
+        _update_check.update(at=now, release=latest, result={
+            "ok": True, "current": app_version.VERSION, "latest": latest["tag"].lstrip("vV"),
+            "newer": app_version.is_newer(latest["tag"]), "url": latest["url"],
+            "notes": latest.get("notes") or "",
+            # One-click install when this copy can replace itself (the
+            # Mac app, somewhere writable) and the release has a .dmg;
+            # otherwise install_note says why and the page links the
+            # release instead.
+            "can_install": blocker is None, "install_note": blocker,
+        })
     return jsonify(_update_check["result"])
+
+
+# ---------------------------------------------------------------- updates --
+# Download -> verify -> swap -> relaunch; see updater.py for what each step
+# checks. The download runs as a normal background Job, so it shows in the
+# Activity tray and can be cancelled like anything else.
+_update_job = jobs.Job("update", "Downloading update", phase="")
+_update_state = _update_job.state
+
+
+def _run_update_download(release):
+    asset = release["asset"]
+    version = release["tag"].lstrip("vV")
+    folder = os.path.join(updater.updates_dir(), f"v{version}")
+    os.makedirs(folder, exist_ok=True)
+    dmg = os.path.join(folder, asset["name"])
+    _update_job.set(phase="download")
+    try:
+        updater.download(asset, dmg, progress=_update_job.progress)
+    except updater.UpdateError:
+        raise
+    except (OSError, ValueError) as e:  # URLError, timeouts, disk full
+        log.warning("Update download failed: %s", e)
+        raise updater.UpdateError("The update couldn't be downloaded -- check your connection and try again.")
+    _update_job.set(phase="verify")
+    staged = updater.extract_app(dmg, folder)
+    updater.verify_staged(staged, version, updater.running_bundle())
+    _update_state["result"] = {"version": version, "staged": staged, "dmg": dmg}
+
+
+@app.route("/api/update/download", methods=["POST"])
+def update_download():
+    release = _update_check.get("release")
+    if not release or not app_version.is_newer(release["tag"]):
+        return jsonify({"started": False, "error": "There's no newer version to install -- check for updates again."})
+    problem = updater.install_blocker() or (None if release.get("asset") else "This release has no Mac installer attached yet.")
+    if problem:
+        return jsonify({"started": False, "error": problem})
+    if not _update_job.start(_run_update_download, release, total=release["asset"].get("size") or 0):
+        return jsonify({"started": False, "error": "Already running"})
+    return jsonify({"started": True})
+
+
+@app.route("/api/update/progress")
+def update_progress():
+    return jsonify(_update_state)
+
+
+@app.route("/api/update/install", methods=["POST"])
+def update_install():
+    """Starts the swap script (it waits for this process to end), then
+    leaves quitting to the page, which closes the window the normal way --
+    auto-backup included. Should nothing close it (the page is open in a
+    plain browser tab), the process ends by itself shortly after."""
+    result = _update_state.get("result")
+    if _update_state.get("running") or not result:
+        return jsonify({"ok": False, "error": "Download the update first."})
+    try:
+        updater.start_install(result["staged"], result["dmg"])
+    except updater.UpdateError as e:
+        return jsonify({"ok": False, "error": str(e)})
+    fallback = threading.Timer(20.0, lambda: os._exit(0))
+    fallback.daemon = True
+    fallback.start()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/update/last-install")
+def update_last_install():
+    """How the update that just relaunched this app went -- reported once."""
+    result = updater.take_last_install_result()
+    if result and result["ok"]:
+        updater.clean_old_downloads()
+    return jsonify(result or {})
 
 
 _client_log_budget = {"n": 0, "window": 0.0}

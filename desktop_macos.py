@@ -206,6 +206,16 @@ class JsApi:
         except OSError as e:
             return {"ok": False, "error": str(e)}
 
+    def quit_for_update(self):
+        """Closes the window -- the normal quit, so the auto-backup still
+        runs -- once the update script is already waiting for this process
+        to exit (see updater.py). Deferred a moment so this call can return
+        to the page before the window it lives in goes away."""
+        if not self._window:
+            return {"ok": False}
+        threading.Timer(0.3, self._window.destroy).start()
+        return {"ok": True}
+
     def open_external_url(self, url):
         """A plain <a href target="_blank"> is unreliable inside WKWebView
         (it can silently do nothing, or navigate the app's own window away
@@ -375,6 +385,7 @@ def _build_menu(window):
             MenuSeparator(),
             click("Help", "open-help"),
             click("About", "open-about"),
+            call("Check for Updates…", "checkForUpdatesNow()"),
         ]),
     ]
 

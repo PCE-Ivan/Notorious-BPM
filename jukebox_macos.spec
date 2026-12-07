@@ -17,7 +17,15 @@
 # re-granting when this app itself is rebuilt, not on unrelated system
 # updates.
 import os
+import sys
 from PyInstaller.utils.hooks import collect_data_files
+
+# The version lives in version.py alone (release.sh bumps it there): the
+# in-app updater checks that a downloaded app's CFBundleShortVersionString
+# matches the release it came from, so a hand-typed copy here that went
+# stale would make every update refuse itself.
+sys.path.insert(0, SPECPATH)
+from version import VERSION as APP_VERSION
 
 block_cipher = None
 
@@ -48,7 +56,7 @@ a = Analysis(
         # app.py imports these at the top; listed anyway so a refactor can't silently drop them
         "audio_dupes", "loudness", "importer", "local_guard", "filename_cleanup", "rating_tags", "version", "radio_routes", "organize_by_artist", "art_lookup", "ipod_import",
         "scan_library", "fill_genres", "fill_years", "unify_artist_genre",
-        "fix_artist_title", "convert_audio",
+        "fix_artist_title", "convert_audio", "updater",
         "tkinter", "tkinter.filedialog",
         "objc", "Cocoa", "WebKit", "Quartz",
     ],
@@ -92,8 +100,8 @@ app = BUNDLE(
     info_plist={
         "CFBundleDisplayName": "Notorious B.P.M.",
         "CFBundleName": "Notorious B.P.M.",
-        "CFBundleShortVersionString": "1.3.1",
-        "CFBundleVersion": "1.3.1",
+        "CFBundleShortVersionString": APP_VERSION,
+        "CFBundleVersion": APP_VERSION,
         "LSApplicationCategoryType": "public.app-category.music",
         "LSMinimumSystemVersion": "11.0",
         "LSUIElement": False,

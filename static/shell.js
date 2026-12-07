@@ -266,26 +266,82 @@ el("autoplay-similar").addEventListener("change", syncAutoplayBtn);
 syncAutoplayBtn();
 
 // ------------------------------------------------- About: version, updates --
+// The update check has been here since 1.3; from 1.3.2 the Mac app can also
+// install an update itself (download, verify the signature, swap, relaunch --
+// see updater.py). Where it can't (running from source, app folder not
+// writable, release with no installer) the About line links the release.
 let aboutLoaded = false;
-async function loadAboutVersion() {
+async function loadAboutVersion({ force = true } = {}) {
   try {
     if (!aboutLoaded) {
       el("about-version-number").textContent = (await api("/about")).version;
       aboutLoaded = true;
     }
     const note = el("about-update");
+    if (updateInProgress) return;  // keep showing the download's own progress
     note.textContent = "· checking for updates…";
-    const u = await api("/update-check");
+    const u = await api(`/update-check${force ? "?force=1" : ""}`);
     if (!u.ok) { note.textContent = "· couldn't check for updates (offline?)"; return; }
-    if (u.newer) {
-      note.innerHTML = `· <b>${escapeHtml(u.latest)}</b> is available — <a id="about-update-link" href="${escapeHtml(u.url)}" rel="noopener noreferrer">download</a>`;
-      el("about-update-link").addEventListener("click", openExternalLink);
+    if (!u.newer) { note.textContent = "· up to date"; return; }
+    if (u.can_install) {
+      note.innerHTML = `· <b>${escapeHtml(u.latest)}</b> is available — <button id="about-update-install" class="btn-small">Install update</button>
+        <a id="about-update-link" href="${escapeHtml(u.url)}" rel="noopener noreferrer">what's new</a>`;
+      el("about-update-install").addEventListener("click", () => installUpdate(u));
     } else {
-      note.textContent = "· up to date";
+      note.innerHTML = `· <b>${escapeHtml(u.latest)}</b> is available — <a id="about-update-link" href="${escapeHtml(u.url)}" rel="noopener noreferrer">download</a>`;
+      if (u.install_note) note.title = u.install_note;
     }
+    el("about-update-link").addEventListener("click", openExternalLink);
   } catch (e) {
     el("about-update").textContent = "";
   }
+}
+
+// Tools ▸ Check for Updates… (the window menu) -- opens About, which asks fresh.
+function checkForUpdatesNow() {
+  el("open-about").click();
+}
+
+let updateInProgress = false;
+async function installUpdate(u) {
+  const ok = await customConfirm(
+    `Install Notorious B.P.M. ${u.latest}? It downloads the update, checks it, then closes and reopens the app — your library and settings stay as they are. The first time, macOS may ask to let Notorious B.P.M. update apps: allow it in System Settings ▸ Privacy & Security ▸ App Management.`,
+    { okLabel: "Install update" });
+  if (!ok) return;
+  const note = el("about-update");
+  const fail = (message) => {
+    updateInProgress = false;
+    note.textContent = "· update not installed";
+    showToast(message, { kind: "error", duration: 0 });
+  };
+  updateInProgress = true;
+  note.textContent = "· downloading the update…";
+  let started;
+  try {
+    started = await api("/update/download", { method: "POST" });
+  } catch (e) { fail(e.message); return; }
+  if (!started.started) { fail(started.error === "Already running" ? "The update is already downloading." : started.error); return; }
+  let s;
+  try {
+    s = await pollProgress("/update/progress", (st) => {
+      if (st.phase === "verify") note.textContent = "· checking the download…";
+      else if (st.total) note.textContent = `· downloading… ${(st.done / 1048576).toFixed(1)} of ${(st.total / 1048576).toFixed(1)} MB`;
+      return st.running;
+    }, { intervalMs: 500 });
+  } catch (e) { fail(e.message); return; }
+  if (s.cancelled) { updateInProgress = false; note.textContent = "· update cancelled"; return; }
+  if (s.error) { fail(s.error); return; }
+  note.textContent = "· restarting to finish the update…";
+  let res;
+  try {
+    res = await api("/update/install", { method: "POST" });
+  } catch (e) { fail(e.message); return; }
+  if (!res.ok) { fail(res.error); return; }
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.quit_for_update) {
+      await window.pywebview.api.quit_for_update();
+    }
+  } catch (e) { /* the server ends the app by itself shortly anyway */ }
 }
 
 // Once per new release, a quiet word at launch that there's an update.
@@ -297,6 +353,20 @@ setTimeout(async () => {
     try { told = localStorage.getItem("jukebox-update-told"); } catch (e) { /* fine */ }
     if (told === u.latest) return;
     try { localStorage.setItem("jukebox-update-told", u.latest); } catch (e) { /* fine */ }
-    showToast(`Notorious B.P.M. ${u.latest} is available — see About to download it.`, { kind: "info", duration: 9000 });
+    showToast(u.can_install
+      ? `Notorious B.P.M. ${u.latest} is available — open About (Tools ▸ About) to install it in one click.`
+      : `Notorious B.P.M. ${u.latest} is available — see About to download it.`, { kind: "info", duration: 9000 });
   } catch (e) { /* offline: nothing to say */ }
 }, 15000);
+
+// Right after an update relaunched the app: say how it went, once.
+setTimeout(async () => {
+  try {
+    const r = await api("/update/last-install");
+    if (r && r.ok === true) {
+      showToast(`Updated to Notorious B.P.M. ${r.version}.`, { kind: "success", duration: 7000 });
+    } else if (r && r.ok === false) {
+      showToast(`The update wasn't installed: ${r.error}. The installer is open in Finder — drag the app into Applications to finish.`, { kind: "error", duration: 0 });
+    }
+  } catch (e) { /* nothing to report */ }
+}, 1500);
