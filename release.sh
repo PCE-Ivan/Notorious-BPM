@@ -38,7 +38,11 @@ say "Checking the setup"
 [ "$(uname)" = "Darwin" ] || die "releases are built on the Mac."
 command -v gh >/dev/null || die "the GitHub CLI isn't installed -- run: brew install gh && gh auth login"
 gh auth status >/dev/null 2>&1 || die "the GitHub CLI isn't signed in -- run: gh auth login"
-security find-identity -p codesigning 2>/dev/null | grep -q "$CERT_NAME" \
+# (Output captured first, then searched: under `set -o pipefail`, piping a
+# command straight into `grep -q` can fail even on a match -- grep stops
+# reading at the first hit and the writer dies of SIGPIPE.)
+IDENTITIES="$(security find-identity -p codesigning 2>/dev/null || true)"
+grep -q "$CERT_NAME" <<<"$IDENTITIES" \
   || die "the \"$CERT_NAME\" certificate isn't in your keychain -- run ./setup_signing.sh once first."
 $PY -m PyInstaller --version >/dev/null 2>&1 \
   || die "PyInstaller isn't installed for $PY -- run: $PY -m pip install --user -r requirements.txt"
@@ -121,8 +125,11 @@ SIGN_IDENTITY="$CERT_NAME" ./build_macos.sh
 say "Checking the build"
 BUILT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")"
 [ "$BUILT_VERSION" = "$NEW" ] || die "the built app says version $BUILT_VERSION, expected $NEW."
-codesign -dvv "$APP_PATH" 2>&1 | grep -q "Authority=$CERT_NAME" \
-  || die "the app isn't signed with \"$CERT_NAME\" -- updates would refuse it."
+SIGN_INFO="$(codesign -dvv "$APP_PATH" 2>&1 || true)"
+if ! grep -q "Authority=$CERT_NAME" <<<"$SIGN_INFO"; then
+  echo "$SIGN_INFO" | grep -E '^(Authority|Signature|Identifier|TeamIdentifier)' || echo "$SIGN_INFO" | tail -5
+  die "the app isn't signed with \"$CERT_NAME\" (codesign's details above) -- updates would refuse it."
+fi
 codesign --verify --deep --strict "$APP_PATH" || die "the app's signature doesn't verify."
 RELEASE_DMG="dist-macos/Notorious-BPM-$NEW.dmg"
 cp "$BUILT_DMG" "$RELEASE_DMG"

@@ -36,7 +36,9 @@ echo "== Signing =="
 #      the binary's contents.
 BUNDLE_ID="local.ivan.notorious-bpm"
 IDENTITY="${SIGN_IDENTITY:-}"
-if [ -z "$IDENTITY" ] && security find-identity -p codesigning 2>/dev/null | grep -q "Notorious BPM Local Signing"; then
+# (find-identity's output is captured first: piped straight into grep -q
+# under pipefail, a match can still read as failure -- SIGPIPE.)
+if [ -z "$IDENTITY" ] && grep -q "Notorious BPM Local Signing" <<<"$(security find-identity -p codesigning 2>/dev/null || true)"; then
   IDENTITY="Notorious BPM Local Signing"
 fi
 if [ -n "$IDENTITY" ]; then
