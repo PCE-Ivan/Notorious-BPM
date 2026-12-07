@@ -601,7 +601,9 @@ function showTrackContextMenu(event, track, row) {
     if (selectedIds.length > 1) {
       fetchArtForSelection(selectedIds);
     } else {
-      fetchArtForTrack(track.id).catch(() => showToast("Couldn't find cover art for this track.", { kind: "error" }));
+      fetchArtForTrack(track.id)
+        .then(() => showToast("Cover art updated.", { kind: "success", duration: 2500 }))
+        .catch(() => showToast("Couldn't find cover art for this track.", { kind: "error" }));
     }
   };
   el("ctx-reveal").onclick = () => {
@@ -3527,17 +3529,36 @@ async function fetchArtForSelection(trackIds) {
   await loadTracks(true);
 }
 
+// The player's 🖼 button: with tracks selected it works on the selection
+// (it used to fetch only the playing track's art, silently, even with the
+// whole library selected -- which looked like it did nothing); otherwise
+// the playing track, with a word either way.
 el("art-fetch-btn").addEventListener("click", async () => {
-  if (!state.currentTrack || state.currentTrack.isRadio) return;
+  if (state.selected.size > 1) {
+    fetchArtForSelection([...state.selected]);
+    return;
+  }
+  if (!state.currentTrack || state.currentTrack.isRadio) {
+    showToast("Select some tracks, or play one, to fetch cover art for it.", { kind: "info" });
+    return;
+  }
   const btn = el("art-fetch-btn");
   btn.disabled = true;
   try {
     await fetchArtForTrack(state.currentTrack.id);
+    showToast("Cover art updated.", { kind: "success", duration: 2500 });
   } catch (e) {
     showToast("Couldn't find cover art for this track.", { kind: "error" });
   } finally {
     btn.disabled = false;
   }
+});
+
+// Selection bar: "🖼 Cover art" for everything selected (same job as the
+// right-click menu's "Fetch cover art" on a multi-selection).
+el("selection-fetch-art").addEventListener("click", () => {
+  if (state.selected.size === 0) return;
+  fetchArtForSelection([...state.selected]);
 });
 
 // ----------------------------------------------------------------------- trash --
