@@ -64,5 +64,58 @@ class FindCoverUrlTest(unittest.TestCase):
         self.assertEqual(url, "http://a/1200x1200bb.jpg")
 
 
+class ThrottlingTest(unittest.TestCase):
+    """A refusal for going too fast is retried after a pause, not taken
+    as "no cover" -- the cause of bulk fetches finding far less than
+    one-at-a-time ones."""
+
+    class _Resp:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return self.body
+
+    def test_http_429_pauses_and_retries(self):
+        import urllib.error
+        calls = []
+
+        def fake_urlopen(req, timeout=None):
+            calls.append(1)
+            if len(calls) == 1:
+                raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, None)
+            return self._Resp(b'{"results": [1]}')
+
+        with mock.patch.object(art_lookup.urllib.request, "urlopen", side_effect=fake_urlopen), \
+             mock.patch.object(art_lookup.time, "sleep") as sleep:
+            data = art_lookup._http_json("https://example.invalid/x")
+        self.assertEqual(data, {"results": [1]})
+        sleep.assert_called_with(art_lookup._THROTTLE_PAUSE)
+
+    def test_deezer_quota_error_body_pauses_and_retries(self):
+        bodies = [b'{"error": {"type": "Exception", "message": "Quota limit exceeded", "code": 4}}',
+                  b'{"data": [{"album": {"cover_big": "http://deezer/c.jpg"}}]}']
+        with mock.patch.object(art_lookup.urllib.request, "urlopen",
+                               side_effect=lambda req, timeout=None: self._Resp(bodies.pop(0))), \
+             mock.patch.object(art_lookup.time, "sleep") as sleep:
+            data = art_lookup._http_json("https://example.invalid/x")
+        self.assertIn("data", data)
+        sleep.assert_called_once_with(art_lookup._THROTTLE_PAUSE)
+
+    def test_a_plain_miss_is_not_retried(self):
+        with mock.patch.object(art_lookup.urllib.request, "urlopen",
+                               side_effect=lambda req, timeout=None: self._Resp(b'{"data": []}')) as op, \
+             mock.patch.object(art_lookup.time, "sleep") as sleep:
+            self.assertEqual(art_lookup._http_json("https://example.invalid/x"), {"data": []})
+        self.assertEqual(op.call_count, 1)
+        sleep.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

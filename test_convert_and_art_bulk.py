@@ -36,6 +36,17 @@ import convert_audio  # noqa: E402
 HAVE_FFMPEG = convert_audio.ffmpeg_available()
 
 
+def _real_jpeg():
+    import io
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (8, 8), (200, 30, 30)).save(out, format="JPEG")
+    return out.getvalue()
+
+
+REAL_JPEG = _real_jpeg()
+
+
 def _wait(client, path):
     for _ in range(600):
         s = client.get(path).get_json()
@@ -124,7 +135,7 @@ class BulkCoverArtTest(_ScratchLibrary):
             f.write(b"jpeg")
         wrong_no = self.add_track("wrongno.mp3", has_art=0)
         with open(os.path.join(m.ART_CACHE_DIR, f"{wrong_no}.jpg"), "wb") as f:
-            f.write(b"jpeg")
+            f.write(REAL_JPEG)
 
         fetched, result = self.run_fill_art([has_cover, wrong_no])
 
@@ -133,6 +144,42 @@ class BulkCoverArtTest(_ScratchLibrary):
         self.assertEqual(result["already_had_art"], 2)
         self.assertEqual(self.has_art_flag(has_cover), 1)
         self.assertEqual(self.has_art_flag(wrong_no), 1)
+
+    def test_an_unreadable_cached_cover_counts_as_missing(self):
+        # e.g. an error page saved as a cover: the list shows no art, so it
+        # must not count as "has art" (the one-track fetch re-downloads it).
+        broken = self.add_track("broken-cover.mp3", has_art=1)
+        bad = os.path.join(m.ART_CACHE_DIR, f"{broken}.jpg")
+        with open(bad, "wb") as f:
+            f.write(b"<html>rate limited</html>")
+        fetched, result = self.run_fill_art([broken])
+        self.assertEqual(fetched, [broken])
+        self.assertEqual(result["checked"], 1)
+
+    def test_a_download_that_isnt_an_image_is_not_cached(self):
+        tid = self.add_track("html.mp3", has_art=0)
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return b"<html>Too Many Requests</html>"
+
+        import art_lookup
+        conn = sqlite3.connect(m.DB_PATH)
+        try:
+            with mock.patch.object(art_lookup, "find_cover_url", return_value=("https://example.invalid/c.jpg", "deezer")), \
+                 mock.patch("urllib.request.urlopen", return_value=Resp()):
+                ok, err = m._fetch_and_cache_art(conn, tid, "A", "T")
+        finally:
+            conn.close()
+        self.assertFalse(ok)
+        self.assertFalse(os.path.exists(os.path.join(m.ART_CACHE_DIR, f"{tid}.jpg")))
+        self.assertEqual(self.has_art_flag(tid), 0)
 
     def test_missing_file_with_nothing_cached_is_skipped_not_guessed(self):
         gone = self.add_track("gone.mp3", has_art=None, make_file=False)

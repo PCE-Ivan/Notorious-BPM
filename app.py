@@ -1481,14 +1481,51 @@ _fill_art_job = jobs.Job(
 _fill_art_state = _fill_art_job.state
 
 
+def _image_ok(data):
+    """True if `data` decodes as an image (or Pillow isn't there to tell)."""
+    if not data:
+        return False
+    try:
+        from PIL import Image
+    except ImportError:
+        return True
+    try:
+        Image.open(io.BytesIO(data)).verify()
+        return True
+    except Exception:
+        return False
+
+
 def _art_present(track_id, fpath):
     """Whether a track really has cover art right now -- a cached image
     (embedded art already extracted, or a cover fetched earlier) or art
     embedded in the file itself. None when that can't be told: nothing is
-    cached and the file isn't there to look inside (unplugged drive)."""
-    for name in (f"{track_id}.thumb.jpg", f"{track_id}.jpg", f"{track_id}.png"):
-        if os.path.isfile(os.path.join(ART_CACHE_DIR, name)):
-            return True
+    cached and the file isn't there to look inside (unplugged drive).
+
+    A cached full-size cover is only believed if it actually decodes: an
+    unreadable one (a download that was really an error page, a truncated
+    write) shows as no art in the list, yet used to count as "has art", so
+    the bulk fetch skipped exactly those tracks while the one-track fetch
+    (which always re-downloads) fixed them. Such a file is removed here so
+    the track is looked up again. A thumbnail is always one Pillow wrote,
+    so it's trusted as is."""
+    if os.path.isfile(os.path.join(ART_CACHE_DIR, f"{track_id}.thumb.jpg")):
+        return True
+    for name in (f"{track_id}.jpg", f"{track_id}.png"):
+        cached = os.path.join(ART_CACHE_DIR, name)
+        if os.path.isfile(cached):
+            try:
+                with open(cached, "rb") as f:
+                    good = _image_ok(f.read())
+            except OSError:
+                good = False
+            if good:
+                return True
+            log.info("Dropping unreadable cached cover %s", cached)
+            try:
+                os.remove(cached)
+            except OSError:
+                pass
     if not os.path.isfile(fpath):
         # The file can't be looked inside, but an earlier look may have
         # recorded that it has no art.
@@ -3919,6 +3956,10 @@ def _fetch_and_cache_art(conn, track_id, artist, title):
         with urllib.request.urlopen(cover_url, timeout=10) as resp:
             image_bytes = resp.read()
     except Exception:
+        return False, "Couldn't download the image"
+    if not _image_ok(image_bytes):
+        # e.g. an HTML error page served with a 200 -- caching it would make
+        # the track look covered to every later check while showing nothing.
         return False, "Couldn't download the image"
 
     dest = os.path.join(ART_CACHE_DIR, f"{track_id}.jpg")

@@ -13,6 +13,7 @@ Deezer-only logic duplicated in two places.
 """
 import json
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -27,17 +28,39 @@ COVER_ART_ARCHIVE = "https://coverartarchive.org/release"
 _MUSICBRAINZ_HEADERS = {"User-Agent": "NotoriousBPM/1.0 (local desktop music library app)"}
 
 
-def _http_json(url, params=None, headers=None, retries=2):
+_THROTTLE_PAUSE = 5.0  # seconds to back off when a service says "too many requests"
+
+
+def _http_json(url, params=None, headers=None, retries=3):
+    """GET -> parsed JSON, or None. Being throttled is not "no match": a
+    bulk lookup across a whole library outpaces the free services' limits
+    (Deezer ~50 requests per 5 s, iTunes ~20 a minute, MusicBrainz 1 a
+    second), and treating their refusals as empty results made "Select all
+    -> Fetch cover art" find far less than fetching the same tracks one at
+    a time. A refusal now pauses and retries instead."""
     full_url = f"{url}?{urllib.parse.urlencode(params)}" if params else url
     req = urllib.request.Request(full_url, headers=headers or {})
     for attempt in range(retries):
+        last = attempt == retries - 1
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if last:
+                return None
+            time.sleep(_THROTTLE_PAUSE if e.code in (403, 429, 503) else 1.0)
+            continue
         except Exception:
-            if attempt == retries - 1:
+            if last:
                 return None
             time.sleep(1.0)
+            continue
+        # Deezer answers an over-quota burst with HTTP 200 and an error body.
+        err = data.get("error") if isinstance(data, dict) else None
+        if isinstance(err, dict) and err.get("code") == 4 and not last:
+            time.sleep(_THROTTLE_PAUSE)
+            continue
+        return data
     return None
 
 

@@ -28,7 +28,7 @@ NOTES_TEXT="${2:-}"
 CERT_NAME="Notorious BPM Local Signing"
 APP_PATH="dist-macos/Notorious BPM.app"
 BUILT_DMG="dist-macos/Notorious BPM.dmg"
-PY=/usr/bin/python3
+PY="${PY:-/usr/bin/python3}"
 
 say() { printf '\n== %s ==\n' "$1"; }
 die() { printf '\nRelease stopped: %s\n' "$1" >&2; exit 1; }
@@ -49,6 +49,12 @@ $PY -m PyInstaller --version >/dev/null 2>&1 \
 $PY -c "import flask, mutagen, langdetect, PIL, webview" 2>/dev/null \
   || die "the app's Python packages aren't installed for $PY -- run: $PY -m pip install --user -r requirements.txt"
 command -v create-dmg >/dev/null || die "create-dmg isn't installed -- run: brew install create-dmg"
+
+# The commit and tag need a name and email, and the push needs git to use
+# the GitHub CLI's sign-in (gh auth setup-git is safe to repeat).
+[ -n "$(git config user.name || true)" ] && [ -n "$(git config user.email || true)" ] \
+  || die "git doesn't know who you are yet -- run: git config --global user.name \"Your Name\" && git config --global user.email you@example.com"
+gh auth setup-git >/dev/null 2>&1 || die "couldn't connect git to your GitHub sign-in -- run: gh auth setup-git"
 
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 [ "$BRANCH" = "main" ] || die "you're on branch '$BRANCH' -- switch to main first (git checkout main)."
@@ -137,7 +143,7 @@ DMG_SHA="$(shasum -a 256 "$RELEASE_DMG" | cut -d' ' -f1)"
 
 # ------------------------------------------------------- commit and push --
 say "Committing and tagging $TAG"
-git add -A -- . ':!dist-macos' ':!build-macos-new' ':!dist-macos-new'
+git add -A  # build output (dist-macos etc.) is git-ignored, so it never gets in
 git commit -q -m "$NEW${NOTES_TEXT:+: $NOTES_TEXT}" -m "Release $NEW."
 COMMITTED=1
 git tag -a "$TAG" -m "Notorious B.P.M. $NEW"

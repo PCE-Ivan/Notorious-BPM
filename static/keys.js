@@ -80,6 +80,13 @@ document.addEventListener("keydown", (e) => {
     el("select-all-filtered").click();
     return;
   }
+  // ⌘D: deselect all -- the counterpart to ⌘A (Esc does the same). Always
+  // swallowed, so a browser tab doesn't open its bookmark dialog instead.
+  if (mod && !e.altKey && (e.key === "d" || e.key === "D")) {
+    e.preventDefault();
+    if (state.selected.size) clearSelection();
+    return;
+  }
   if (mod || e.altKey) return;
 
   switch (e.key) {
