@@ -40,6 +40,11 @@ command -v gh >/dev/null || die "the GitHub CLI isn't installed -- run: brew ins
 gh auth status >/dev/null 2>&1 || die "the GitHub CLI isn't signed in -- run: gh auth login"
 security find-identity -p codesigning 2>/dev/null | grep -q "$CERT_NAME" \
   || die "the \"$CERT_NAME\" certificate isn't in your keychain -- run ./setup_signing.sh once first."
+$PY -m PyInstaller --version >/dev/null 2>&1 \
+  || die "PyInstaller isn't installed for $PY -- run: $PY -m pip install --user -r requirements.txt"
+$PY -c "import flask, mutagen, langdetect, PIL, webview" 2>/dev/null \
+  || die "the app's Python packages aren't installed for $PY -- run: $PY -m pip install --user -r requirements.txt"
+command -v create-dmg >/dev/null || die "create-dmg isn't installed -- run: brew install create-dmg"
 
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 [ "$BRANCH" = "main" ] || die "you're on branch '$BRANCH' -- switch to main first (git checkout main)."

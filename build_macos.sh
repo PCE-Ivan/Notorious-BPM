@@ -18,6 +18,7 @@ DELIVERY_DIR="$HOME/Desktop/Notorious B.P.M."
 
 echo "== Building app bundle with PyInstaller =="
 rm -rf dist-macos-new build-macos-new
+mkdir -p dist-macos  # git-ignored, so absent in a fresh clone -- the copy steps below need it
 /usr/bin/python3 -m PyInstaller jukebox_macos.spec --distpath dist-macos-new --workpath build-macos-new --noconfirm
 
 echo "== Signing =="
