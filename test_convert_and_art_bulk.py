@@ -232,7 +232,14 @@ class ConvertResultsTest(_ScratchLibrary):
 
     def test_mp3_to_mp3_is_skipped_not_failed(self):
         tid = self.add_track("song.mp3", ext=".mp3", title="Song")
-        res = self.run_convert([tid], "mp3320")
+        # Skipping never runs ffmpeg, but Convert won't start without one --
+        # so pretend there is one (a clean build machine has none). The
+        # routes reload convert_audio, so the reload is held off meanwhile.
+        import importlib
+        with mock.patch.object(importlib, "reload", side_effect=lambda mod: mod), \
+             mock.patch.object(convert_audio, "FFMPEG_BIN", "/fake/ffmpeg"), \
+             mock.patch.object(convert_audio, "_ffmpeg_encoders", return_value={"flac", "alac", "libmp3lame"}):
+            res = self.run_convert([tid], "mp3320")
         self.assertEqual((res["converted"], res["skipped"], res["failed"]), (0, 1, 0))
         entry = res["results"][0]
         self.assertTrue(entry["skipped"])
