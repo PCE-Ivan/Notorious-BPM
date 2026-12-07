@@ -104,16 +104,23 @@ earlier, install 1.3.2 from the DMG once.
 
 ### Optional extras
 
-These self-detect at runtime — the app works without them:
+The app works without them; a few features use two free tools that it can
+set up itself — **Tools ▸ Optional Features…** (also offered once on first
+launch). It downloads them into its own data folder, checks each download
+(pinned checksum; for ffmpeg also its developer's Apple-issued signature and
+MP3 support) before running it, and never installs anything system-wide.
+A copy you already have (e.g. from Homebrew) is used instead.
 
 - **`ffmpeg`** — **Convert** (FLAC / ALAC / MP3 320), loudness measurement for
-  volume leveling, and VU meters for internet radio.
+  volume leveling, and VU meters for internet radio. (Martin Riedl's signed
+  static build for Apple Silicon.)
 - **`chromaprint`** (provides `fpcalc`) — finding duplicates by sound and
   "Identify this song". Song ID also needs a free
   [AcoustID](https://acoustid.org/new-application) key: **View ▸ Song ID key**
   walks you through getting one and checks it before saving.
 
-Install both with `brew install ffmpeg chromaprint`.
+Where they come from is pinned in `components.py`; every release re-checks
+those downloads (`python3 components.py --verify`).
 
 ## Building from source
 

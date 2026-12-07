@@ -293,7 +293,7 @@ class NoFfmpegTest(_ScratchLibrary):
             status = self.client.get("/api/convert/status").get_json()
             started = self.client.post("/api/convert-tracks", json={"track_ids": [tid], "format": "mp3320"}).get_json()
         self.assertFalse(status["available"])
-        self.assertIn("brew install ffmpeg", status["blockers"]["mp3320"])
+        self.assertIn("Optional Features", status["blockers"]["mp3320"])  # one click, no Homebrew
         self.assertFalse(started["started"])
         self.assertIn("Convert needs ffmpeg", started["error"])
 

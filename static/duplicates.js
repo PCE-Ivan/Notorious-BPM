@@ -455,7 +455,7 @@ async function refreshAudioDupes() {
   const scanBtn = el("dup-audio-scan");
   const parts = [];
   if (!st.fpcalc) {
-    parts.push("Needs the free “fpcalc” tool installed (brew install chromaprint) — same requirement as Live Radio's song ID.");
+    parts.push("Needs Chromaprint (fpcalc), which isn't set up yet — set it up in one click from Tools ▸ Optional Features…");
   } else if (st.groups) {
     parts.push(`Found <b>${st.groups.toLocaleString()}</b> group(s) of the same recording.`);
   } else if (st.computed_at) {
@@ -522,8 +522,9 @@ el("dup-audio-scan").addEventListener("click", async () => {
     return;
   }
   if (!started.started) {
+    if (started.error === "fpcalc_missing") openComponentsSetup();
     const msg = started.error === "fpcalc_missing"
-      ? "Needs “fpcalc” installed (brew install chromaprint) — same requirement as Live Radio's song ID."
+      ? "Needs Chromaprint (fpcalc), which isn't set up yet — opening Optional Features."
       : (started.error === "Already running" ? "This is already running." : started.error);
     showToast(msg || "Couldn't start.", { kind: "error" });
     if (started.error !== "Already running") return;

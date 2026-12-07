@@ -2635,3 +2635,17 @@ body.popout-body .player-controls { justify-content: flex-start; }
 .songid-message { min-height: 18px; margin: 10px 0 0; font-size: 12.5px; color: var(--text-dim); }
 .songid-message.error { color: var(--danger); }
 .view-menu-row .btn-small { justify-self: start; }
+
+/* ---------------------------------------------------- optional features -- */
+.setup-panel { max-width: 560px; }
+.setup-list { display: flex; flex-direction: column; margin: 12px 0 4px; }
+.setup-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 10px 0; border-top: 1px solid var(--border);
+}
+.setup-row:last-child { border-bottom: 1px solid var(--border); }
+.setup-what { min-width: 0; }
+.setup-how { flex-shrink: 0; font-size: 12px; }
+.setup-pick { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.setup-state { color: var(--text-dim); }
+.setup-ok { color: var(--accent); font-weight: 600; }

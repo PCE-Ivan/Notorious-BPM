@@ -48,7 +48,12 @@ def _find_ffmpeg():
     for p in _CANDIDATE_PATHS:
         if os.path.isfile(p) and os.access(p, os.X_OK):
             return p
-    return None
+    # Last: a copy the app set up itself (Tools > Optional Features...).
+    try:
+        import components
+        return components.app_copy("ffmpeg")
+    except Exception:
+        return None
 
 
 FFMPEG_BIN = _find_ffmpeg()
@@ -107,9 +112,12 @@ def blocker(fmt):
     sentence for the user -- or None. Checked before a job starts, so a
     missing ffmpeg is reported once instead of as N identical failures."""
     if not FFMPEG_BIN:
+        if sys.platform == "darwin":
+            return ("Convert needs ffmpeg, which isn't set up yet. Set it up in one click from "
+                    "Tools > Optional Features..., then open Convert again.")
         return (
             "Convert needs ffmpeg, which isn't installed. "
-            f"Install it in Terminal with: {install_hint()} -- then open Convert again."
+            f"Install it with: {install_hint()} -- then open Convert again."
         )
     if fmt in FORMATS and not encoder_available(fmt):
         return (
@@ -195,7 +203,7 @@ def convert(src_path, artist, title, fmt, output_root=None):
     Raises RuntimeError on ffmpeg failure.
     """
     if not FFMPEG_BIN:
-        raise RuntimeError(f"ffmpeg not found. Install it with: {install_hint()}")
+        raise RuntimeError(blocker(fmt))
     if fmt not in FORMATS:
         raise ValueError(f"Unknown format: {fmt}")
     problem = blocker(fmt)

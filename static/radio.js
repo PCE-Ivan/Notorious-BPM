@@ -183,7 +183,8 @@ el("radio-identify-btn").addEventListener("click", async () => {
       // Set the key up right here, then identify the song that was asked about.
       openSongIdSetup(() => el("radio-identify-btn").click());
     } else if (result.error === "fpcalc_missing") {
-      showToast('Song identification needs "chromaprint" installed. Run `brew install chromaprint` in Terminal, then restart the app.', { kind: "error" });
+      showToast("Song identification needs Chromaprint, which isn't set up yet — opening Optional Features.", { kind: "info" });
+      openComponentsSetup();
     } else if (result.error === "no_match") {
       showToast("Couldn't identify this song — no confident match found (about 15 seconds of audio was checked).", { kind: "info" });
     } else {

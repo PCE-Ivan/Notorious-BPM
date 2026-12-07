@@ -22,7 +22,7 @@ cat <<EOF
 
 **New install, or updating from 1.3.1 or earlier:** download **Notorious-BPM-$VERSION.dmg** below, open it and drag the app to Applications. Requires an Apple Silicon Mac on macOS 14 or newer. The app is signed locally but not notarized, so the first launch may be blocked: run \`xattr -cr "/Applications/Notorious BPM.app"\` in Terminal, or use System Settings ▸ Privacy & Security ▸ Open Anyway.
 
-Optional: \`brew install ffmpeg chromaprint\` — ffmpeg powers **Convert**, volume leveling and radio meters; chromaprint powers duplicates-by-sound and song ID.
+Convert, volume leveling, radio meters, duplicates-by-sound and song ID use two free tools that the app sets up itself in one click: **Tools ▸ Optional Features…** (offered on first launch). No Homebrew needed.
 
 SHA-256 of the DMG: \`$DMG_SHA\`
 EOF

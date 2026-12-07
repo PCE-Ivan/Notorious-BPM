@@ -37,6 +37,7 @@ import logging
 import logging_setup
 import system_status
 import updater
+import components
 import tagio
 from werkzeug.exceptions import HTTPException
 from fs_safety import safe_move
@@ -462,6 +463,70 @@ def update_check():
             "can_install": blocker is None, "install_note": blocker,
         })
     return jsonify(_update_check["result"])
+
+
+# ------------------------------------------------------ optional features --
+# The setup step for ffmpeg / fpcalc (components.py does the downloading and
+# checking). A Job like every other long task, so it shows in Activity and
+# can be cancelled.
+_components_job = jobs.Job("components", "Setting up optional features", current="", phase="")
+_components_state = _components_job.state
+
+
+def _run_components_install(names):
+    results = {}
+    for name in names:
+        _components_job.set(current=name, phase="download", done=0, total=0)
+
+        def progress(done, total):
+            _components_job.progress(done, total)
+            if total and done >= total:
+                _components_job.set(phase="check")
+
+        try:
+            path = components.install(name, progress=progress)
+            results[name] = {"ok": True, "path": path}
+        except components.ComponentError as e:
+            results[name] = {"ok": False, "error": str(e)}
+    _components_state["result"] = results
+    jukebox_config.update_config(lambda cfg: cfg.__setitem__("componentsSetupSeen", True))
+
+
+@app.route("/api/components")
+def components_status():
+    items = components.status()
+    seen = bool(jukebox_config.load_config().get("componentsSetupSeen"))
+    return jsonify({
+        "components": items,
+        "can_install_here": components.can_install_here(),
+        # Offer the setup step on its own (first launch) only once, and only
+        # where it could actually install something.
+        "prompt": (not seen) and any(c["can_install"] for c in items),
+    })
+
+
+@app.route("/api/components/install", methods=["POST"])
+def components_install():
+    data = request.get_json(force=True, silent=True) or {}
+    names = [n for n in (data.get("names") or []) if n in components.COMPONENTS]
+    if not names:
+        abort(400)
+    if not components.can_install_here():
+        return jsonify({"started": False, "error": "Automatic setup is only available on Apple Silicon Macs."})
+    if not _components_job.start(_run_components_install, names):
+        return jsonify({"started": False, "error": "Already running"})
+    return jsonify({"started": True})
+
+
+@app.route("/api/components/progress")
+def components_progress():
+    return jsonify(_components_state)
+
+
+@app.route("/api/components/seen", methods=["POST"])
+def components_seen():
+    jukebox_config.update_config(lambda cfg: cfg.__setitem__("componentsSetupSeen", True))
+    return jsonify({"ok": True})
 
 
 # ---------------------------------------------------------------- updates --

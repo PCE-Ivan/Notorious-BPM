@@ -389,7 +389,7 @@ el("fix-artist-title-btn").addEventListener("click", async () => {
 });
 
 const VERIFY_AUDIO_ERROR_MESSAGES = {
-  fpcalc_missing: "Needs “fpcalc” installed (brew install chromaprint) — same requirement as Live Radio's song ID.",
+  fpcalc_missing: "Needs Chromaprint (fpcalc), which isn't set up yet — set it up in one click from Tools ▸ Optional Features…",
   no_api_key: "Needs a free Song ID key — the setup window has just opened; try again once it's saved.",
 };
 

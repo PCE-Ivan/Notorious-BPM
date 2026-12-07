@@ -386,6 +386,7 @@ def _build_menu(window):
             click("Help", "open-help"),
             click("About", "open-about"),
             call("Check for Updates…", "checkForUpdatesNow()"),
+            call("Optional Features…", "openComponentsSetup()"),
         ]),
     ]
 

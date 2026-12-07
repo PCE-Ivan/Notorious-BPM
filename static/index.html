@@ -1200,9 +1200,10 @@
       <p>
         <strong>🔍 Identify this song</strong> is Shazam-style song
         recognition, for stations that don't report what's currently
-        playing. It needs two things installed/configured once: the free
-        <code>chromaprint</code> tool, and a free AcoustID API key (the
-        button walks you through getting one the first time you use it).
+        playing. It needs two things set up once: the free Chromaprint
+        tool (one click in <b>Tools ▸ Optional Features…</b>), and a free
+        AcoustID API key (the button walks you through getting one the first
+        time you use it).
       </p>
 
       <h4>⤢ Focus mode / ⧉ Pop-out</h4>
@@ -1327,6 +1328,30 @@
   </div>
 </div>
 
+<div id="setup-backdrop" class="modal-backdrop hidden">
+  <div class="dup-panel setup-panel">
+    <div class="dup-panel-header">
+      <h3>Optional features</h3>
+      <button id="setup-close" class="btn-icon" title="Close" aria-label="Close">✕</button>
+    </div>
+    <div class="dup-body">
+      <p id="setup-intro" style="margin-top:0">
+        Notorious B.P.M. works on its own. A few features use two free tools that
+        it can download and set up for you — no Terminal, nothing installed
+        system-wide. Each download is checked (checksum, and for ffmpeg its
+        developer's signature) before it's used.
+      </p>
+      <div id="setup-list" class="setup-list"></div>
+      <p id="setup-status" class="dup-summary-text" style="min-height:1.4em"></p>
+      <div class="modal-actions">
+        <button id="setup-later" class="btn-secondary">Not now</button>
+        <button id="setup-install" class="btn-primary">Install selected</button>
+      </div>
+      <p class="dup-summary-note" style="margin-bottom:0">You can come back here any time from <b>Tools ▸ Optional Features…</b></p>
+    </div>
+  </div>
+</div>
+
 <div id="about-backdrop" class="modal-backdrop hidden">
   <div class="dup-panel">
     <div class="dup-panel-header">
@@ -1351,6 +1376,7 @@
       <div class="about-diagnostics">
         <p class="about-diagnostics-note">Something not working? These help pin it down.</p>
         <div class="about-diagnostics-btns">
+          <button id="about-optional-features" class="btn-secondary">Optional features…</button>
           <button id="about-copy-diagnostics" class="btn-secondary">Copy diagnostics</button>
           <button id="about-show-log" class="btn-secondary">Show log in Finder</button>
         </div>
@@ -1472,6 +1498,7 @@
 <script src="session.js"></script>
 <script src="tidy.js"></script>
 <script src="songid.js"></script>
+<script src="setup.js"></script>
 <script src="shell.js"></script>
 </body>
 </html>

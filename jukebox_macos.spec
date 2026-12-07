@@ -56,7 +56,7 @@ a = Analysis(
         # app.py imports these at the top; listed anyway so a refactor can't silently drop them
         "audio_dupes", "loudness", "importer", "local_guard", "filename_cleanup", "rating_tags", "version", "radio_routes", "organize_by_artist", "art_lookup", "ipod_import",
         "scan_library", "fill_genres", "fill_years", "unify_artist_genre",
-        "fix_artist_title", "convert_audio", "updater",
+        "fix_artist_title", "convert_audio", "updater", "components",
         "tkinter", "tkinter.filedialog",
         "objc", "Cocoa", "WebKit", "Quartz",
     ],

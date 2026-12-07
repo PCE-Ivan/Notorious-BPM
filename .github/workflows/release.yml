@@ -75,6 +75,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/py" && ln -sf /usr/bin/python3 "$RUNNER_TEMP/py/python3"
           echo "$RUNNER_TEMP/py" >> "$GITHUB_PATH"
 
+      - name: Check the optional-feature downloads
+        # The setup step's real downloads must still pass its own checks
+        # (pinned checksum, Developer ID signer, MP3 encoder) -- a wrong pin
+        # or a changed signer stops the release here, not on users' Macs.
+        run: /usr/bin/python3 components.py --verify
+
       - name: Tests
         run: ./run_tests.sh
 

@@ -2500,7 +2500,8 @@ async function openFormatPickerModal(title, buildRequest) {
   };
   const blockerNotice = noFfmpeg
     ? `<p class="convert-blocker" style="font-size:13px;margin:12px 0 0;padding:10px 12px;border:1px solid var(--border);border-radius:6px">
-         ${escapeHtml(blockers.mp3320 || "Convert needs ffmpeg, which isn't installed.")}</p>`
+         ${escapeHtml(blockers.mp3320 || "Convert needs ffmpeg, which isn't installed.")}
+         <br><button id="convert-setup-ffmpeg" class="btn-small" style="margin-top:8px">Set up ffmpeg…</button></p>`
     : (blockers.mp3320
       ? `<p class="convert-blocker" style="color:var(--text-dim);font-size:12px;margin:12px 0 0">MP3 320: ${escapeHtml(blockers.mp3320)}</p>`
       : "");
@@ -2522,6 +2523,8 @@ async function openFormatPickerModal(title, buildRequest) {
     </div>
   `;
   openModal(title, body, () => {});
+  const setupBtn = document.getElementById("convert-setup-ffmpeg");
+  if (setupBtn) setupBtn.addEventListener("click", () => { closeModal(); openComponentsSetup(); });
   el("convert-dest-change").addEventListener("click", async () => {
     const result = await api("/convert/output-dir", { method: "POST" });
     if (result.ok) {
@@ -3163,7 +3166,8 @@ el("level-btn").addEventListener("click", async () => {
       state.levelVolume = false;
       btn.classList.remove("active");
       try { localStorage.setItem("jukebox-level-volume", "0"); } catch (e) { /* ignore */ }
-      showToast("Leveling needs “ffmpeg” installed (brew install ffmpeg).", { kind: "error" });
+      showToast("Volume leveling needs ffmpeg, which isn't set up yet — opening Optional Features.", { kind: "info" });
+      if (typeof openComponentsSetup === "function") openComponentsSetup();
       return;
     }
     showToast(r.started
@@ -3893,7 +3897,7 @@ el("selection-edit-tags").addEventListener("click", () => {
         const result = await api(`/tracks/${single.id}/verify-audio`, { method: "POST" });
         if (!result.ok) {
           const messages = {
-            fpcalc_missing: "Needs “fpcalc” installed (brew install chromaprint) — same requirement as Live Radio's song ID.",
+            fpcalc_missing: "Needs Chromaprint (fpcalc), which isn't set up yet — set it up in one click from Tools ▸ Optional Features…",
             no_api_key: "Needs a free Song ID key — the setup window has just opened; try again once it's saved.",
             no_match: "Couldn't identify this recording.",
           };

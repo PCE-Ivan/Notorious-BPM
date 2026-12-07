@@ -143,6 +143,15 @@ if [ "${SKIP_TESTS:-0}" != "1" ]; then
   ./run_tests.sh || die "tests failed (fix them, or run with SKIP_TESTS=1 if a failure is known to be unrelated)."
 fi
 
+# -------------------------------------------- optional-feature downloads --
+# The in-app setup step's real downloads must still pass its own checks
+# (pinned checksum, Developer ID signer, MP3 support). A cloud release runs
+# this on GitHub's Mac instead.
+if [ "$CLOUD" = "0" ] && [ "${SKIP_COMPONENT_CHECK:-0}" != "1" ]; then
+  say "Checking the optional-feature downloads"
+  $PY components.py --verify || die "a download the setup step offers no longer passes its checks (see above) -- fix the pin in components.py, or SKIP_COMPONENT_CHECK=1 to release anyway."
+fi
+
 # ----------------------------------------------------------------- build --
 if [ "$CLOUD" = "0" ]; then
   say "Building"

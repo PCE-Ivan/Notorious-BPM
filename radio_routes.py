@@ -59,7 +59,12 @@ def _find_binary(name):
         candidate = os.path.join(d, name)
         if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
-    return None
+    # Last: a copy the app set up itself (Tools > Optional Features...).
+    try:
+        import components
+        return components.find_binary(name)
+    except Exception:
+        return None
 
 
 RADIO_FALLBACK_HOSTS = (
