@@ -23,7 +23,10 @@ concurrency:
 
 jobs:
   release:
-    runs-on: macos-14   # Apple Silicon, like the app's target Macs
+    # Apple Silicon, like the app's target Macs. Pinned (not macos-latest)
+    # so the build environment only changes when we change it -- move this
+    # on when GitHub announces macOS 15's retirement (macos-14 went in Nov 2026).
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       CERT_NAME: Notorious BPM Local Signing

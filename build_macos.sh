@@ -73,20 +73,30 @@ rm -rf dist-macos-new build-macos-new
 echo "== Building DMG installer =="
 rm -f "dist-macos/$DMG_NAME"
 cp "LICENSE" "dist-macos/LICENSE.txt"
-create-dmg \
-  --volname "$VOL_NAME" \
-  --volicon "assets/AppIcon.icns" \
-  --background "assets/dmg_background.png" \
-  --window-pos 200 120 \
-  --window-size 660 420 \
-  --icon-size 110 \
-  --icon "$APP_NAME" 180 225 \
-  --hide-extension "$APP_NAME" \
-  --app-drop-link 480 225 \
-  --add-file "LICENSE.txt" "dist-macos/LICENSE.txt" 330 340 \
-  --no-internet-enable \
-  "dist-macos/$DMG_NAME" \
+DMG_ARGS=(
+  --volname "$VOL_NAME"
+  --volicon "assets/AppIcon.icns"
+  --background "assets/dmg_background.png"
+  --window-pos 200 120
+  --window-size 660 420
+  --icon-size 110
+  --icon "$APP_NAME" 180 225
+  --hide-extension "$APP_NAME"
+  --app-drop-link 480 225
+  --add-file "LICENSE.txt" "dist-macos/LICENSE.txt" 330 340
+  --no-internet-enable
+  "dist-macos/$DMG_NAME"
   "dist-macos/$APP_NAME"
+)
+if ! create-dmg "${DMG_ARGS[@]}"; then
+  # create-dmg lays the window out by scripting Finder, which a build
+  # machine with no logged-in desktop (GitHub's) may not allow. There, build
+  # it again without that step: same files and background, default layout.
+  [ -n "$IN_CI" ] || exit 1
+  echo "create-dmg's Finder layout step failed (no desktop session) -- building the DMG without it"
+  rm -f "dist-macos/$DMG_NAME" dist-macos/rw.*.dmg
+  create-dmg --skip-jenkins "${DMG_ARGS[@]}"
+fi
 
 if [ -z "$IN_CI" ]; then
 echo "== Copying DMG to delivery folder =="

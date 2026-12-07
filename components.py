@@ -204,7 +204,8 @@ def _check_signature(path, signer):
     leaf = authorities[0] if authorities else ""
     if not (leaf.startswith("Developer ID Application:") and signer.lower() in leaf.lower()):
         log.warning("unexpected signer for %s: %s", path, authorities)
-        raise ComponentError(f"The download is signed by someone other than {signer}, so it wasn't installed.")
+        raise ComponentError(
+            f"The download is signed by \"{leaf or 'nobody'}\", not {signer}, so it wasn't installed.")
     return leaf
 
 
@@ -301,6 +302,7 @@ def verify_all():
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")  # show the details in CI logs
     if "--verify" in sys.argv:
         sys.exit(0 if verify_all() else 1)
     print(__doc__)
